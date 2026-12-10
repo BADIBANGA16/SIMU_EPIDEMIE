@@ -15,15 +15,29 @@ COVID-19 » et reprend toutes les fonctions de la version Python (PySide6), avec
 - Scénarios : mesures barrières (β réduit de x % entre deux dates) et dépistage gratuit ou renforcé
   (δ multiplié à partir d'une date). La courbe sans intervention s'affiche en pointillés et chaque
   indicateur montre l'écart par rapport à elle (« −50 % vs réf. »).
-- Onglets : évolution, répartition (camembert jour par jour), Rt effectif, analyse de sensibilité,
-  calibration de β sur les données OMS, équations du modèle.
-- Exports : résultats en CSV (séparateur « ; », virgule décimale pour Excel en français), graphique en
-  PNG (toujours sur fond blanc, avec légende), scénario en JSON (boutons en haut à droite ou menu Fichier).
+- **Comparaison de scénarios** : jusqu'à 6 scénarios enregistrés (avec le scénario en cours en pointillés),
+  superposés sur une même courbe au choix (infectieux, hospitalisés, décès, infections cumulées,
+  susceptibles, Rt) et un tableau comparatif où la meilleure valeur de chaque indicateur est mise en
+  évidence. Les scénarios se renomment, se rechargent dans le panneau et sont conservés d'une session à
+  l'autre ; le tableau s'exporte en CSV.
+- Onglets : évolution, comparaison, répartition (camembert jour par jour), Rt effectif, analyse de
+  sensibilité, calibration de β sur les données OMS, équations du modèle.
+- **Export des figures pour le mémoire** : formats prêts à l'emploi (pleine largeur 16 × 10 cm,
+  demi-largeur 8 × 6,5 cm, diapositive 16:9) ou taille libre, 150 à 600 dpi, taille du texte en points,
+  titre / sous-titre / légende au choix, aperçu. L'image est toujours sur fond blanc et contient sa
+  résolution : Word l'insère directement à la bonne taille en centimètres. Bouton **Copier** pour coller
+  dans Word ou PowerPoint.
+- Autres exports : résultats en CSV (séparateur « ; », virgule décimale pour Excel en français), scénario
+  en JSON (boutons en haut à droite ou menu Fichier).
 - Thème clair ou sombre : suit Windows par défaut, ou au choix dans **Affichage → Thème**.
 
 | Analyse de sensibilité | Calibration (données synthétiques) |
 | --- | --- |
 | ![Sensibilité de R0 à chaque paramètre](captures/2_sensibilite.png) | ![Calibration de β](captures/3_calibration.png) |
+
+| Comparaison de scénarios | Export d'une figure |
+| --- | --- |
+| ![Comparaison de trois scénarios](captures/5_comparaison.png) | ![Boîte d'export des figures](captures/6_export_figure.png) |
 
 ![Mode sombre](captures/4_mode_sombre.png)
 
@@ -31,10 +45,11 @@ COVID-19 » et reprend toutes les fonctions de la version Python (PySide6), avec
 
 | Raccourci | Action |
 | --- | --- |
-| Ctrl+1 à Ctrl+6 | Changer d'onglet |
+| Ctrl+1 à Ctrl+7 | Changer d'onglet |
 | Ctrl+O / Ctrl+S | Ouvrir / enregistrer un scénario (JSON) |
+| Ctrl+K | Ajouter le scénario en cours à la comparaison |
 | Ctrl+E | Exporter les résultats (CSV) |
-| Ctrl+Maj+E | Exporter le graphique affiché (PNG) |
+| Ctrl+Maj+E | Exporter la figure affichée (mémoire, diapositive) |
 | Double-clic sur un curseur | Revenir à la valeur par défaut du paramètre |
 
 ## Installation et lancement (Windows)
@@ -66,11 +81,12 @@ La construction doit se faire sous Windows (ou avec Wine sous Linux).
 npm test
 ```
 
-Les 13 tests vérifient : conservation de la population, R0 (formule = rayon spectral de F·V⁻¹),
+Les 16 tests vérifient : conservation de la population, R0 (formule = rayon spectral de F·V⁻¹),
 R0 ≈ 61,3 avec les valeurs du tableau 2, taille finale du SIR, résultats identiques à la version Python
 (pic au jour 103, environ 22 518 décès ; scénario S1 : pic au jour 187), effet des interventions,
 sensibilité, calibration (retrouve un β connu), lecture du fichier OMS (y compris les champs entre
-guillemets) et calcul de Rt avec le même N que la force d'infection de chaque modèle.
+guillemets), calcul de Rt avec le même N que la force d'infection de chaque modèle, et résolution
+écrite dans les PNG exportés (bloc pHYs, dimensions des formats).
 
 ## Données OMS
 
@@ -88,6 +104,7 @@ Calibrer β → Appliquer au modèle.
 | `src/moteur/simulation.js` | Runge-Kutta 4 (pas de 0,05 jour), scénarios, indicateurs, sensibilité, calibration (Nelder-Mead) |
 | `src/moteur/donnees.js` | Lecture du CSV OMS ou d'un CSV simple |
 | `renderer/` | Interface (HTML, CSS, JavaScript), icône et Chart.js (licence MIT) |
-| `tests/moteur.test.js` | Tests automatiques (`node --test`) |
+| `renderer/figure.js` | Export des figures : rendu à taille physique (cm, dpi, pt) et résolution du PNG |
+| `tests/` | Tests automatiques (`node --test`) |
 
 Le moteur de calcul n'utilise aucune bibliothèque externe : il fonctionne aussi hors ligne.
