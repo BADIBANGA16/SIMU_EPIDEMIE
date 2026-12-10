@@ -9,7 +9,7 @@
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/moteur.test.js",
+    "test": "node --test tests/moteur.test.js tests/figure.test.js",
     "dist": "electron-builder --win portable nsis"
   },
   "devDependencies": {

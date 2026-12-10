@@ -4,10 +4,13 @@ import {
   INDICATEURS_SENSIBILITE, calibrer, indicateurs, infectieux, scenarioVide, sensibilite, serie, simuler, tableau,
 } from '../src/moteur/simulation.js';
 import { charger, fenetre, paysDisponibles } from '../src/moteur/donnees.js';
+import { FORMATS, ajouterResolutionPng, dimensionsPx, rendreFigure } from './figure.js';
 
 /* global Chart */
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 0) => Number(x).toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+// Graduations d'axe : jusqu'à 3 décimales (une graduation 2,5 ne doit pas s'afficher « 2 »).
+const fmtAxe = (v) => Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 3 });
 const dateFr = (ms) => new Date(ms).toLocaleDateString('fr-FR', { timeZone: 'UTC' });
 
 // Fond du graphique (blanc à l'export PNG, quel que soit le thème) et zones d'intervention.
@@ -52,8 +55,6 @@ Chart.register({
 const etat = {
   resultat: null, reference: null, serie: null, texteCsv: null, calibration: null,
   graphiques: {},
-  // Graphiques dont la légende est masquée à l'écran (les puces en tiennent lieu) mais incluse à l'export PNG.
-  legendeExport: new Set(['cEvolution']),
   fabriques: {},      // id du canvas -> fonction qui construit la configuration Chart.js
   themeForce: null,   // 'clair' pendant un export PNG
   populationPrecedente: null, // pour recalculer les effectifs initiaux par défaut quand N change
@@ -96,7 +97,7 @@ Chart.defaults.plugins.legend.labels.boxHeight = 3;
 Object.assign(Chart.defaults.plugins.tooltip, { padding: 10, cornerRadius: 6, boxPadding: 4, titleMarginBottom: 6 });
 appliquerThemeGraphiques();
 
-const ONGLETS = ['evolution', 'repartition', 'rt', 'sensibilite', 'donnees', 'equations'];
+const ONGLETS = ['evolution', 'comparaison', 'repartition', 'rt', 'sensibilite', 'donnees', 'equations'];
 
 // ------------------------------------------------------------------ barre d'état
 function statut(texte, type = 'info') {
@@ -317,6 +318,7 @@ function lancer() {
   tracerEvolution();
   tracerRepartition();
   tracerRt();
+  if ($('comparaison').classList.contains('actif')) majComparaison();
   const avert = $('mFin').classList.contains('invalide') ? ' – attention : la fin des mesures précède leur début' : '';
   statut(`${m.nom} · ${fmt(jours)} jours · N = ${fmt(N)}${avert}`);
   $('duree').textContent = `calcul : ${fmt(duree)} ms`;
@@ -390,16 +392,16 @@ function creerGraphique(id) {
   return etat.graphiques[id];
 }
 
-// Évolution, répartition et Rt sont recalculés par leur fonction de tracé (couleurs des séries comprises).
-const RETRACER = { cEvolution: () => tracerEvolution(), cRepartition: () => tracerRepartition(), cRt: () => tracerRt() };
-function reconstruireGraphique(id) {
-  if (RETRACER[id]) RETRACER[id](); else creerGraphique(id);
-  return etat.graphiques[id];
-}
-
 function changerTheme() {
   appliquerThemeGraphiques();
-  Object.keys(etat.fabriques).forEach(reconstruireGraphique);
+  Object.keys(etat.fabriques).forEach(creerGraphique);
+}
+
+/** Exécute fn avec le thème clair (fond blanc) : utilisé pour toutes les figures exportées. */
+function enThemeClair(fn) {
+  const avant = etat.themeForce;
+  etat.themeForce = 'clair'; appliquerThemeGraphiques();
+  try { return fn(); } finally { etat.themeForce = avant; appliquerThemeGraphiques(); }
 }
 
 function zonesInterventions(sc) {
@@ -415,45 +417,50 @@ const points = (t, v, k = 1) => t.map((x, i) => ({ x, y: v[i] * k }));
 function tracerEvolution() {
   const r = etat.resultat;
   if (!r) return;
-  const pct = $('pct').checked; const k = pct ? 100 / r.population : 1;
-  const coches = new Set([...document.querySelectorAll('[data-courbe]:checked')].map((i) => i.dataset.courbe));
-  const ds = [];
-  for (const c of r.modele.compartiments) {
-    if (!coches.has(c.cle)) continue;
-    ds.push({ label: c.libelle, data: points(r.t, serie(r, c.cle), k), borderColor: couleur(c), backgroundColor: couleur(c), borderWidth: 2, pointRadius: 0, pointHoverRadius: 3 });
-    if (etat.reference && $('reference').checked && !['S', 'R'].includes(c.cle)) {
-      ds.push({ label: `${c.libelle} (sans intervention)`, data: points(r.t, serie(etat.reference, c.cle), k), borderColor: couleur(c), borderDash: [6, 4], borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 0, sansLegende: true });
+  const ref = etat.reference;
+  graphique('cEvolution', () => {
+    // Construit au moment du tracé : suit le thème (y compris le thème clair forcé de l'export).
+    const pct = $('pct').checked; const k = pct ? 100 / r.population : 1;
+    const avecRef = ref && $('reference').checked;
+    const coches = new Set([...document.querySelectorAll('[data-courbe]:checked')].map((i) => i.dataset.courbe));
+    const ds = [];
+    for (const c of r.modele.compartiments) {
+      if (!coches.has(c.cle)) continue;
+      ds.push({ label: c.libelle, data: points(r.t, serie(r, c.cle), k), borderColor: couleur(c), backgroundColor: couleur(c), borderWidth: 2, pointRadius: 0, pointHoverRadius: 3 });
+      if (avecRef && !['S', 'R'].includes(c.cle)) {
+        ds.push({ label: `${c.libelle} (sans intervention)`, data: points(r.t, serie(ref, c.cle), k), borderColor: couleur(c), borderDash: [6, 4], borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 0, sansLegende: true });
+      }
     }
-  }
-  const sc = r.scenario;
-  const legendes = [];
-  if (sc.mesuresActives) legendes.push(`zone citron : mesures barrières (β −${fmt(sc.mesuresEfficacite * 100)} %)`);
-  if (sc.depistageActif) legendes.push(`trait vertical pointillé : début du dépistage renforcé (δ ×${fmt(sc.depistageFacteur, 1)})`);
-  if (etat.reference && $('reference').checked) legendes.push('pointillés : sans intervention (réf.)');
-  const titreY = pct ? '% de la population' : "Nombre d'individus";
-  graphique('cEvolution', () => ({
-    type: 'line',
-    data: { datasets: ds },
-    options: {
-      parsing: false,
-      interaction: { mode: 'index', intersect: false },
-      scales: {
-        x: axeTemps(r.t[r.t.length - 1]),
-        y: $('log').checked
-          ? { type: 'logarithmic', min: pct ? 1e-4 : 1, title: { display: true, text: titreY } }
-          : { min: 0, title: { display: true, text: titreY }, ticks: { callback: (v) => fmt(v) } },
-      },
-      plugins: {
-        title: { display: true, text: r.modele.nom },
-        subtitle: { display: legendes.length > 0, text: legendes.join(' · '), padding: { bottom: 8 } },
-        legend: { display: false, labels: { filter: (it, d) => !d.datasets[it.datasetIndex].sansLegende } },
-        tooltip: {
-          callbacks: { title: (it) => `Jour ${it[0].parsed.x}`, label: (it) => ` ${it.dataset.label} : ${fmt(it.parsed.y, pct ? 2 : 0)}${pct ? ' %' : ''}` },
+    const sc = r.scenario;
+    const legendes = [];
+    if (sc.mesuresActives) legendes.push(`zone citron : mesures barrières (β −${fmt(sc.mesuresEfficacite * 100)} %)`);
+    if (sc.depistageActif) legendes.push(`trait vertical pointillé : début du dépistage renforcé (δ ×${fmt(sc.depistageFacteur, 1)})`);
+    if (avecRef) legendes.push('pointillés : sans intervention (réf.)');
+    const titreY = pct ? '% de la population' : "Nombre d'individus";
+    return {
+      type: 'line',
+      data: { datasets: ds },
+      options: {
+        parsing: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: axeTemps(r.t[r.t.length - 1]),
+          y: $('log').checked
+            ? { type: 'logarithmic', min: pct ? 1e-4 : 1, title: { display: true, text: titreY } }
+            : { min: 0, title: { display: true, text: titreY }, ticks: { callback: fmtAxe } },
         },
-        zones: { zones: zonesInterventions(sc) },
+        plugins: {
+          title: { display: true, text: r.modele.nom },
+          subtitle: { display: legendes.length > 0, text: legendes.join(' · '), padding: { bottom: 8 } },
+          legend: { display: false, labels: { filter: (it, d) => !d.datasets[it.datasetIndex].sansLegende } },
+          tooltip: {
+            callbacks: { title: (it) => `Jour ${it[0].parsed.x}`, label: (it) => ` ${it.dataset.label} : ${fmt(it.parsed.y, pct ? 2 : 0)}${pct ? ' %' : ''}` },
+          },
+          zones: { zones: zonesInterventions(sc) },
+        },
       },
-    },
-  }));
+    };
+  });
 }
 
 function tracerRepartition() {
@@ -483,12 +490,15 @@ function tracerRepartition() {
 function tracerRt() {
   const r = etat.resultat;
   if (!r) return;
-  const ds = [{ label: 'Rt avec scénario', data: points(r.t, r.rt), borderColor: '#d1495b', backgroundColor: '#d1495b', borderWidth: 2, pointRadius: 0 }];
-  if (etat.reference && $('reference').checked) ds.push({ label: 'Sans intervention', data: points(r.t, etat.reference.rt), borderColor: T().doux, backgroundColor: T().doux, borderDash: [6, 4], borderWidth: 1.2, pointRadius: 0 });
-  ds.push({ label: 'Seuil Rt = 1', data: [{ x: 0, y: 1 }, { x: r.t[r.t.length - 1], y: 1 }], borderColor: T().encre, backgroundColor: T().encre, borderWidth: 1, pointRadius: 0 });
+  const ref = etat.reference;
+  const datasets = () => [
+    { label: 'Rt avec scénario', data: points(r.t, r.rt), borderColor: '#d1495b', backgroundColor: '#d1495b', borderWidth: 2, pointRadius: 0 },
+    ...(ref && $('reference').checked ? [{ label: 'Sans intervention', data: points(r.t, ref.rt), borderColor: T().doux, backgroundColor: T().doux, borderDash: [6, 4], borderWidth: 1.2, pointRadius: 0 }] : []),
+    { label: 'Seuil Rt = 1', data: [{ x: 0, y: 1 }, { x: r.t[r.t.length - 1], y: 1 }], borderColor: T().encre, backgroundColor: T().encre, borderWidth: 1, pointRadius: 0 },
+  ];
   graphique('cRt', () => ({
     type: 'line',
-    data: { datasets: ds },
+    data: { datasets: datasets() },
     options: {
       parsing: false,
       interaction: { mode: 'index', intersect: false },
@@ -617,7 +627,7 @@ function choisirPays() {
     options: {
       interaction: { mode: 'index', intersect: false },
       plugins: { title: { display: true, text: `Cas confirmés – ${s.pays}` }, tooltip: { callbacks: { label: (it) => ` ${fmt(it.parsed.y)} cas` } } },
-      scales: { x: { ticks: { maxTicksLimit: 12 }, grid: { display: false } }, y: { ticks: { callback: (v) => fmt(v) } } },
+      scales: { x: { ticks: { maxTicksLimit: 12 }, grid: { display: false } }, y: { ticks: { callback: fmtAxe } } },
     },
   }));
   statut(`Données chargées : ${s.pays}.`);
@@ -664,7 +674,7 @@ function lancerCalibration() {
         },
         scales: {
           x: { ticks: { maxTicksLimit: 12 }, grid: { display: false } },
-          y: { title: { display: true, text: 'Cas cumulés (depuis le début)' }, ticks: { callback: (v) => fmt(v) } },
+          y: { title: { display: true, text: 'Cas cumulés (depuis le début)' }, ticks: { callback: fmtAxe } },
         },
       },
     }));
@@ -708,23 +718,104 @@ function exporterCsv() {
   enregistrerFichier('resultats_simulation.csv', [{ name: 'CSV', extensions: ['csv'] }], `﻿${texte}`);
 }
 
-function exporterPng() {
-  const page = document.querySelector('.page.actif');
-  const canvas = page?.querySelector('canvas');
-  const g = canvas && Object.values(etat.graphiques).find((c) => c.canvas === canvas);
-  if (!g) { statut('Cet onglet ne contient pas de graphique à exporter.', 'erreur'); return; }
-  // Image toujours en thème clair (fond blanc), avec la légende masquée à l'écran (remplacée par les puces).
-  const id = canvas.id;
-  const sombre = themeActif() === 'sombre';
-  const legende = etat.legendeExport.has(id);
-  let graph = g;
-  if (sombre) { etat.themeForce = 'clair'; appliquerThemeGraphiques(); graph = reconstruireGraphique(id); }
-  if (legende) { graph.options.plugins.legend.display = true; graph.update('none'); }
-  const image = graph.toBase64Image('image/png', 1).split(',')[1];
-  if (sombre) { etat.themeForce = null; appliquerThemeGraphiques(); reconstruireGraphique(id); } else if (legende) {
-    graph.options.plugins.legend.display = false; graph.update('none');
+// ------------------------------------------------------------------ export des figures (mémoire, diapositives)
+const NOMS_FIGURES = {
+  cEvolution: 'evolution', cCmp: 'comparaison', cRepartition: 'repartition', cRt: 'rt', cSens: 'sensibilite', cCal: 'calibration',
+};
+const OPTIONS_EXPORT_DEFAUT = { format: 'memoire', largeurCm: 16, hauteurCm: 10, dpi: 300, taillePt: 10, titre: false, sousTitre: true, legende: true };
+let exportEnCours = null; // id du canvas exporté
+
+function lireOptionsExport() {
+  try { return { ...OPTIONS_EXPORT_DEFAUT, ...JSON.parse(localStorage.getItem('optionsExport') || '{}') }; } catch { return { ...OPTIONS_EXPORT_DEFAUT }; }
+}
+
+function optionsExportSaisies() {
+  return {
+    format: $('exFormat').value,
+    largeurCm: Math.min(Math.max(+$('exLargeur').value || 16, 3), 60),
+    hauteurCm: Math.min(Math.max(+$('exHauteur').value || 10, 2), 40),
+    dpi: +$('exDpi').value,
+    taillePt: +$('exPolice').value,
+    titre: $('exTitre').checked,
+    sousTitre: $('exSousTitre').checked,
+    legende: $('exLegende').checked,
+  };
+}
+
+/** Configuration Chart.js du graphique id, adaptée à l'export (thème clair, titre/légende au choix). */
+function configExport(id, o) {
+  const config = etat.fabriques[id]();
+  const p = config.options.plugins ?? (config.options.plugins = {});
+  p.title = { ...(p.title || {}), display: o.titre && !!p.title?.text };
+  if (p.subtitle) p.subtitle = { ...p.subtitle, display: o.sousTitre && p.subtitle.display !== false };
+  p.legend = { ...(p.legend || {}), display: o.legende };
+  p.tooltip = { enabled: false };
+  // Petite marge blanche autour de la figure (le texte ne touche pas le bord de l'image).
+  config.options.layout = { ...(config.options.layout || {}), padding: { top: 10, right: 12, bottom: 6, left: 6 } };
+  return config;
+}
+
+function rendreExport(id, o, dpi = o.dpi) {
+  return enThemeClair(() => rendreFigure(configExport(id, o), { ...o, dpi }));
+}
+
+let minuterieApercu = null;
+function majApercuExport() {
+  clearTimeout(minuterieApercu);
+  minuterieApercu = setTimeout(() => {
+    const o = optionsExportSaisies();
+    const { largeur, hauteur } = dimensionsPx(o);
+    $('exInfo').textContent = `${fmt(largeur)} × ${fmt(hauteur)} pixels · s'insère dans Word à ${fmt(o.largeurCm, 1)} × ${fmt(o.hauteurCm, 1)} cm`;
+    // Aperçu : même mise en page, résolution réduite (environ 700 px de large).
+    const dpiApercu = Math.min(o.dpi, Math.max(40, Math.round(700 / (o.largeurCm / 2.54))));
+    try { $('exApercu').src = `data:image/png;base64,${rendreExport(exportEnCours, o, dpiApercu)}`; } catch (e) { $('exInfo').textContent = `Aperçu impossible : ${e.message}`; }
+  }, 60);
+}
+
+function choisirFormatExport() {
+  const f = FORMATS[$('exFormat').value];
+  if (f) { $('exLargeur').value = f.largeur; $('exHauteur').value = f.hauteur; $('exPolice').value = f.police; }
+  majApercuExport();
+}
+
+function ouvrirExportFigure() {
+  const canvas = document.querySelector('.page.actif canvas');
+  if (!canvas || !etat.graphiques[canvas.id] || canvas.closest('.zone')?.querySelector('.vide:not(.cache)')) {
+    statut('Cet onglet ne contient pas de graphique à exporter.', 'erreur');
+    return;
   }
-  enregistrerFichier('graphique.png', [{ name: 'PNG', extensions: ['png'] }], image, true);
+  exportEnCours = canvas.id;
+  const o = lireOptionsExport();
+  $('exFormat').value = o.format; $('exLargeur').value = o.largeurCm; $('exHauteur').value = o.hauteurCm;
+  $('exDpi').value = o.dpi; $('exPolice').value = o.taillePt;
+  $('exTitre').checked = o.titre; $('exSousTitre').checked = o.sousTitre; $('exLegende').checked = o.legende;
+  $('dlgExport').showModal();
+  majApercuExport();
+}
+
+function imageExportFinale() {
+  const o = optionsExportSaisies();
+  try { localStorage.setItem('optionsExport', JSON.stringify(o)); } catch { /* préférence non conservée */ }
+  return { o, image: ajouterResolutionPng(rendreExport(exportEnCours, o), o.dpi) };
+}
+
+async function enregistrerFigure() {
+  const { o, image } = imageExportFinale();
+  $('dlgExport').close();
+  const nom = `figure_${NOMS_FIGURES[exportEnCours] ?? 'graphique'}_${String(o.largeurCm).replace('.', ',')}x${String(o.hauteurCm).replace('.', ',')}cm.png`;
+  await enregistrerFichier(nom, [{ name: 'Image PNG', extensions: ['png'] }], image, true);
+}
+
+async function copierFigure() {
+  const { image } = imageExportFinale();
+  try {
+    if (window.api?.copierImage) await window.api.copierImage(image);
+    else await navigator.clipboard.write([new ClipboardItem({ 'image/png': await (await fetch(`data:image/png;base64,${image}`)).blob() })]);
+    $('dlgExport').close();
+    statut('Figure copiée : collez-la dans Word ou PowerPoint (Ctrl+V).');
+  } catch (e) {
+    statut(`Copie impossible : ${e.message}`, 'erreur');
+  }
 }
 
 function etatScenario() {
@@ -738,34 +829,273 @@ function enregistrerScenario() {
   enregistrerFichier('scenario.json', [{ name: 'JSON', extensions: ['json'] }], JSON.stringify(etatScenario(), null, 2));
 }
 
+/** Remplit le panneau avec un état de scénario (fichier JSON ou scénario de la comparaison) et relance le calcul. */
+function appliquerEtatScenario(e) {
+  if (!MODELES[e.modele]) throw new Error('modèle inconnu');
+  $('modele').value = e.modele;
+  $('population').value = e.population;
+  $('jours').value = e.jours;
+  choisirModele();
+  for (const [k, v] of Object.entries(e.parametres || {})) {
+    const i = document.querySelector(`#parametres input[data-cle="${CSS.escape(k)}"]`);
+    if (i) { i.value = v; i.dispatchEvent(new Event('input')); }
+  }
+  for (const [k, v] of Object.entries(e.initiaux || {})) {
+    const i = document.querySelector(`#initiaux input[data-comp="${CSS.escape(k)}"]`);
+    if (i) i.value = v;
+  }
+  const sc = { ...scenarioVide(), ...(e.scenario || {}) };
+  $('mesures').checked = sc.mesuresActives; $('mDebut').value = sc.mesuresDebut; $('mFin').value = sc.mesuresFin;
+  $('mEff').value = Math.round(sc.mesuresEfficacite * 100);
+  $('depistage').checked = sc.depistageActif; $('dDebut').value = sc.depistageDebut; $('dFac').value = sc.depistageFacteur;
+  majInterventions();
+  clearTimeout(minuterie);
+  lancer();
+}
+
 async function ouvrirScenario() {
   const f = await choisirFichierTexte([{ name: 'JSON', extensions: ['json'] }], $('fichierJson'));
   if (!f) return;
   try {
-    const e = JSON.parse(f.texte);
-    if (!MODELES[e.modele]) throw new Error('modèle inconnu');
-    $('modele').value = e.modele;
-    $('population').value = e.population;
-    $('jours').value = e.jours;
-    choisirModele();
-    for (const [k, v] of Object.entries(e.parametres || {})) {
-      const i = document.querySelector(`#parametres input[data-cle="${CSS.escape(k)}"]`);
-      if (i) { i.value = v; i.dispatchEvent(new Event('input')); }
-    }
-    for (const [k, v] of Object.entries(e.initiaux || {})) {
-      const i = document.querySelector(`#initiaux input[data-comp="${CSS.escape(k)}"]`);
-      if (i) i.value = v;
-    }
-    const sc = { ...scenarioVide(), ...(e.scenario || {}) };
-    $('mesures').checked = sc.mesuresActives; $('mDebut').value = sc.mesuresDebut; $('mFin').value = sc.mesuresFin;
-    $('mEff').value = Math.round(sc.mesuresEfficacite * 100);
-    $('depistage').checked = sc.depistageActif; $('dDebut').value = sc.depistageDebut; $('dFac').value = sc.depistageFacteur;
-    majInterventions();
-    lancer();
+    appliquerEtatScenario(JSON.parse(f.texte));
     statut(`Scénario ouvert : ${f.chemin}`);
   } catch (err) {
     statut(`Fichier invalide : ${err.message}`, 'erreur');
   }
+}
+
+// ------------------------------------------------------------------ comparaison de scénarios
+// Couleurs propres aux scénarios comparés (distinctes du citron de l'interface) ; le scénario en cours est à l'encre.
+const COULEURS_CMP = ['#2563eb', '#ea580c', '#0d9488', '#c026d3', '#dc2626', '#7c3aed'];
+const MAX_CMP = COULEURS_CMP.length;
+const VARIABLES_CMP = {
+  infectieux: { libelle: 'Infectieux (total)', valeurs: (r) => infectieux(r), pct: true },
+  H2: { libelle: 'Hospitalisés (H2)', valeurs: (r) => (r.modele.compartiments.some((c) => c.cle === 'H2') ? serie(r, 'H2') : null), pct: true },
+  D: { libelle: 'Décès cumulés', valeurs: (r) => (r.modele.deces ? serie(r, r.modele.deces) : null), pct: true },
+  cumul: { libelle: 'Infections cumulées', valeurs: (r) => r.cumulInfections, pct: true },
+  S: { libelle: 'Susceptibles', valeurs: (r) => serie(r, 'S'), pct: true },
+  rt: { libelle: 'Rt effectif', valeurs: (r) => r.rt, pct: false },
+};
+// Colonnes du tableau : [clé, titre, format, sens] ; sens = -1 si une valeur basse est meilleure, +1 si haute.
+const COLONNES_CMP = [
+  ['R0', 'R0', (v) => fmt(v, 2), -1],
+  ['picPourcent', 'Pic infectieux', (v) => `${fmt(v, 1)} %`, -1],
+  ['jourPic', 'Jour du pic', (v) => fmt(v), +1],
+  ['picHospitalises', 'Pic hospitalisés', (v) => fmt(v), -1],
+  ['deces', 'Décès', (v) => fmt(v), -1],
+  ['letalite', 'Létalité', (v) => `${fmt(v, 2)} %`, -1],
+  ['tauxAttaque', 'Infectés cumulés', (v) => `${fmt(v, 1)} %`, -1],
+];
+
+etat.comparaison = []; // { id, nom, couleur, config, resultat }
+
+function nomAutomatique(cfg) {
+  const sc = cfg.scenario; const parts = [];
+  if (sc.mesuresActives) parts.push(`Mesures β −${fmt(sc.mesuresEfficacite * 100)} % (j${sc.mesuresDebut}–${sc.mesuresFin})`);
+  if (sc.depistageActif) parts.push(`Dépistage ×${fmt(sc.depistageFacteur, 1)} (dès j${sc.depistageDebut})`);
+  return parts.length ? parts.join(' + ') : 'Sans intervention';
+}
+
+function descriptionScenario(cfg) {
+  const m = MODELES[cfg.modele];
+  const modifies = m.parametres.filter((p) => cfg.parametres[p.cle] !== undefined && cfg.parametres[p.cle] !== p.defaut)
+    .map((p) => `${p.symbole} = ${fmt(cfg.parametres[p.cle], p.decimales).replace(/,?0+$/, '')}`);
+  return [m.nom.replace(/ \(.*\)$/, ''), `N = ${fmt(cfg.population)}`, `${fmt(cfg.jours)} j`, ...modifies].join(' · ');
+}
+
+function simulerConfig(cfg) {
+  return simuler(MODELES[cfg.modele], cfg.parametres, cfg.population, cfg.jours, cfg.initiaux, { ...scenarioVide(), ...cfg.scenario });
+}
+
+function sauverComparaison() {
+  try {
+    localStorage.setItem('comparaison', JSON.stringify(etat.comparaison.map(({ nom, couleur, config }) => ({ nom, couleur, config }))));
+  } catch { /* comparaison non conservée entre deux sessions */ }
+}
+
+function chargerComparaison() {
+  try {
+    const liste = JSON.parse(localStorage.getItem('comparaison') || '[]');
+    etat.comparaison = liste.filter((s) => MODELES[s.config?.modele]).slice(0, MAX_CMP)
+      .map((s, i) => ({ id: `s${Date.now()}${i}`, nom: s.nom, couleur: s.couleur, config: s.config, resultat: simulerConfig(s.config) }));
+  } catch { etat.comparaison = []; }
+}
+
+function ajouterALaComparaison() {
+  if (!etat.resultat || document.body.classList.contains('perime')) {
+    statut('Corrigez d\'abord les paramètres : le scénario en cours n\'a pas pu être calculé.', 'erreur');
+    return;
+  }
+  if (etat.comparaison.length >= MAX_CMP) {
+    statut(`La comparaison est limitée à ${MAX_CMP} scénarios : retirez-en un d'abord.`, 'erreur');
+    return;
+  }
+  const config = etatScenario();
+  const utilisees = new Set(etat.comparaison.map((s) => s.couleur));
+  const couleurLibre = COULEURS_CMP.find((c) => !utilisees.has(c));
+  etat.comparaison.push({ id: `s${Date.now()}`, nom: nomAutomatique(config), couleur: couleurLibre, config, resultat: etat.resultat });
+  sauverComparaison();
+  majComparaison();
+  statut(`Scénario ajouté à la comparaison (${etat.comparaison.length}/${MAX_CMP}).`);
+}
+
+function retirerDeLaComparaison(id) {
+  etat.comparaison = etat.comparaison.filter((s) => s.id !== id);
+  sauverComparaison();
+  majComparaison();
+}
+
+/** Lignes affichées : scénarios enregistrés + (option) scénario en cours. */
+function lignesComparaison() {
+  const lignes = etat.comparaison.map((s) => ({ ...s, enregistre: true }));
+  if ($('cmpEnCours').checked && etat.resultat && !document.body.classList.contains('perime')) {
+    lignes.push({ id: 'courant', nom: 'Scénario en cours', couleur: null, config: etatScenario(), resultat: etat.resultat, enregistre: false });
+  }
+  return lignes;
+}
+
+function majVariablesComparaison() {
+  const sel = $('cmpVariable');
+  if (sel.options.length) return;
+  for (const [k, v] of Object.entries(VARIABLES_CMP)) sel.add(new Option(v.libelle, k));
+}
+
+function tracerComparaison() {
+  const lignes = lignesComparaison();
+  const vide = lignes.length === 0 || (lignes.length === 1 && !lignes[0].enregistre && etat.comparaison.length === 0);
+  $('videCmp').classList.toggle('cache', !vide);
+  $('cmpVider').disabled = etat.comparaison.length === 0;
+  $('cmpCsv').disabled = lignes.length === 0;
+  $('cmpAjouter').disabled = etat.comparaison.length >= MAX_CMP;
+  if (vide) { etat.graphiques.cCmp?.destroy(); delete etat.graphiques.cCmp; delete etat.fabriques.cCmp; return; }
+
+  const variable = VARIABLES_CMP[$('cmpVariable').value] ?? VARIABLES_CMP.infectieux;
+  const pct = variable.pct && $('cmpPct').checked;
+  graphique('cCmp', () => {
+    const datasets = []; const absents = [];
+    for (const l of lignes) {
+      const v = variable.valeurs(l.resultat);
+      if (!v) { absents.push(l.nom); continue; }
+      const k = pct ? 100 / l.resultat.population : 1;
+      const c = l.couleur ?? T().encre;
+      datasets.push({ label: l.nom, data: points(l.resultat.t, v, k), borderColor: c, backgroundColor: c, borderWidth: l.enregistre ? 2.2 : 1.6, borderDash: l.enregistre ? [] : [6, 4], pointRadius: 0, pointHoverRadius: 3 });
+    }
+    if (variable === VARIABLES_CMP.rt) {
+      const xmax = Math.max(...lignes.map((l) => l.resultat.t[l.resultat.t.length - 1]));
+      datasets.push({ label: 'Seuil Rt = 1', data: [{ x: 0, y: 1 }, { x: xmax, y: 1 }], borderColor: T().doux, backgroundColor: T().doux, borderWidth: 1, pointRadius: 0 });
+    }
+    return {
+      type: 'line',
+      data: { datasets },
+      options: {
+        parsing: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { ...axeTemps(Math.max(...lignes.map((l) => l.resultat.t[l.resultat.t.length - 1]))) },
+          y: { min: 0, title: { display: true, text: pct ? `${variable.libelle} (% de N)` : variable.libelle }, ticks: { callback: fmtAxe } },
+        },
+        plugins: {
+          title: { display: true, text: `Comparaison des scénarios – ${variable.libelle.toLowerCase()}` },
+          subtitle: { display: absents.length > 0, text: absents.length ? `Non disponible pour : ${absents.join(', ')}` : '' },
+          legend: { labels: { boxHeight: 3, boxWidth: 18 } },
+          tooltip: { callbacks: { title: (it) => `Jour ${it[0].parsed.x}`, label: (it) => ` ${it.dataset.label} : ${fmt(it.parsed.y, pct || variable === VARIABLES_CMP.rt ? 2 : 0)}${pct ? ' %' : ''}` } },
+        },
+      },
+    };
+  });
+}
+
+function tableauComparaison() {
+  const lignes = lignesComparaison();
+  const inds = lignes.map((l) => indicateurs(l.resultat));
+  const colonnes = COLONNES_CMP.filter(([cle]) => inds.some((i) => i[cle] !== undefined));
+  // Meilleure valeur de chaque colonne (seulement s'il y a au moins deux valeurs différentes).
+  const meilleurs = Object.fromEntries(colonnes.map(([cle, , , sens]) => {
+    const vals = inds.map((i) => i[cle]).filter((v) => v !== undefined);
+    const best = sens < 0 ? Math.min(...vals) : Math.max(...vals);
+    return [cle, vals.length > 1 && new Set(vals.map((v) => v.toPrecision(6))).size > 1 ? best : null];
+  }));
+  const table = $('cmpTable');
+  table.replaceChildren();
+  if (!lignes.length) return;
+  const thead = table.createTHead().insertRow();
+  for (const t of ['Scénario', ...colonnes.map((c) => c[1]), '']) {
+    const th = document.createElement('th'); th.textContent = t; thead.append(th);
+  }
+  const corps = table.createTBody();
+  lignes.forEach((l, k) => {
+    const tr = corps.insertRow();
+    tr.classList.toggle('courant', !l.enregistre);
+    const td = tr.insertCell();
+    td.className = 'nom';
+    const pastille = document.createElement('span');
+    pastille.className = 'pastille-cmp';
+    pastille.style.setProperty('--c', l.couleur ?? 'var(--texte)');
+    if (!l.enregistre) pastille.classList.add('tirets');
+    const champ = document.createElement(l.enregistre ? 'input' : 'span');
+    if (l.enregistre) {
+      champ.value = l.nom; champ.className = 'nom-cmp'; champ.setAttribute('aria-label', 'Nom du scénario');
+      champ.addEventListener('change', () => {
+        const s = etat.comparaison.find((x) => x.id === l.id);
+        if (s) { s.nom = champ.value.trim() || nomAutomatique(s.config); sauverComparaison(); majComparaison(); }
+      });
+    } else {
+      champ.textContent = 'Scénario en cours (non enregistré)'; champ.className = 'nom-cmp';
+    }
+    const desc = document.createElement('small');
+    desc.textContent = descriptionScenario(l.config);
+    desc.title = desc.textContent;
+    const bloc = document.createElement('div');
+    bloc.className = 'nom-bloc';
+    bloc.append(pastille, champ, desc);
+    td.append(bloc);
+    for (const [cle, , format] of colonnes) {
+      const c = tr.insertCell();
+      c.className = 'num';
+      const v = inds[k][cle];
+      c.textContent = v === undefined ? '—' : format(v);
+      if (v !== undefined && meilleurs[cle] !== null && v === meilleurs[cle]) { c.classList.add('meilleur'); c.title = 'Meilleure valeur'; }
+    }
+    const actions = tr.insertCell();
+    actions.className = 'actions-cmp';
+    if (l.enregistre) {
+      const charger = document.createElement('button');
+      charger.type = 'button'; charger.textContent = 'Charger'; charger.title = 'Reprendre ce scénario dans le panneau de gauche';
+      charger.addEventListener('click', () => { appliquerEtatScenario(l.config); statut(`Scénario chargé : ${l.nom}`); });
+      const retirer = document.createElement('button');
+      retirer.type = 'button'; retirer.className = 'retirer'; retirer.textContent = '×'; retirer.title = 'Retirer de la comparaison';
+      retirer.setAttribute('aria-label', `Retirer ${l.nom}`);
+      retirer.addEventListener('click', () => retirerDeLaComparaison(l.id));
+      actions.append(charger, retirer);
+    } else {
+      const ajouter = document.createElement('button');
+      ajouter.type = 'button'; ajouter.textContent = 'Enregistrer'; ajouter.title = 'Ajouter ce scénario à la comparaison';
+      ajouter.disabled = etat.comparaison.length >= MAX_CMP;
+      ajouter.addEventListener('click', ajouterALaComparaison);
+      actions.append(ajouter);
+    }
+  });
+}
+
+function majComparaison() {
+  majVariablesComparaison();
+  $('cmpPct').disabled = !(VARIABLES_CMP[$('cmpVariable').value] ?? VARIABLES_CMP.infectieux).pct;
+  tracerComparaison();
+  tableauComparaison();
+  $('nbCmp').textContent = etat.comparaison.length ? String(etat.comparaison.length) : '';
+}
+
+function exporterComparaisonCsv() {
+  const lignes = lignesComparaison();
+  if (!lignes.length) return;
+  const inds = lignes.map((l) => indicateurs(l.resultat));
+  const colonnes = COLONNES_CMP.filter(([cle]) => inds.some((i) => i[cle] !== undefined));
+  const cellule = (v) => (v === undefined ? '' : String(+v.toFixed(4)).replace('.', ','));
+  const texte = [
+    ['Scénario', 'Description', ...colonnes.map((c) => c[1])].join(';'),
+    ...lignes.map((l, k) => [`"${l.nom.replace(/"/g, '""')}"`, `"${descriptionScenario(l.config)}"`, ...colonnes.map(([cle]) => cellule(inds[k][cle]))].join(';')),
+  ].join('\r\n');
+  enregistrerFichier('comparaison_scenarios.csv', [{ name: 'CSV', extensions: ['csv'] }], `﻿${texte}`);
 }
 
 // ------------------------------------------------------------------ équations
@@ -828,6 +1158,7 @@ function activerOnglet(nom) {
     b.setAttribute('aria-selected', b.dataset.onglet === nom);
   });
   document.querySelectorAll('.page').forEach((p) => p.classList.toggle('actif', p.id === nom));
+  if (nom === 'comparaison') majComparaison();
   Object.values(etat.graphiques).forEach((g) => g.resize());
 }
 
@@ -867,24 +1198,44 @@ function initialiser() {
   $('calibrer').addEventListener('click', lancerCalibration);
   $('appliquer').addEventListener('click', appliquerCalibration);
   $('btnCsv').addEventListener('click', exporterCsv);
-  $('btnPng').addEventListener('click', exporterPng);
+  $('btnPng').addEventListener('click', ouvrirExportFigure);
+  // Comparaison de scénarios
+  $('cmpAjouter').addEventListener('click', ajouterALaComparaison);
+  $('evoComparer').addEventListener('click', ajouterALaComparaison);
+  $('cmpVider').addEventListener('click', () => {
+    if (!window.confirm(`Retirer les ${etat.comparaison.length} scénarios de la comparaison ?`)) return;
+    etat.comparaison = []; sauverComparaison(); majComparaison();
+  });
+  $('cmpCsv').addEventListener('click', exporterComparaisonCsv);
+  for (const id of ['cmpVariable', 'cmpPct', 'cmpEnCours']) $(id).addEventListener('change', majComparaison);
+  // Boîte d'export des figures
+  $('exFormat').addEventListener('change', choisirFormatExport);
+  for (const id of ['exLargeur', 'exHauteur']) $(id).addEventListener('input', () => { $('exFormat').value = 'perso'; majApercuExport(); });
+  for (const id of ['exDpi', 'exPolice', 'exTitre', 'exSousTitre', 'exLegende']) $(id).addEventListener('change', majApercuExport);
+  $('exEnregistrer').addEventListener('click', enregistrerFigure);
+  $('exCopier').addEventListener('click', copierFigure);
+  $('exAnnuler').addEventListener('click', () => $('dlgExport').close());
   $('btnSave').addEventListener('click', enregistrerScenario);
   $('btnOpen').addEventListener('click', ouvrirScenario);
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-6]$/.test(e.key)) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && /^[1-7]$/.test(e.key)) {
       e.preventDefault();
       activerOnglet(ONGLETS[+e.key - 1]);
     }
   });
   window.api?.surMenu((action) => ({
-    ouvrir: ouvrirScenario, enregistrer: enregistrerScenario, csv: exporterCsv, png: exporterPng,
+    ouvrir: ouvrirScenario, enregistrer: enregistrerScenario, csv: exporterCsv, png: ouvrirExportFigure, comparer: ajouterALaComparaison,
     apropos: () => $('apropos').showModal(),
   })[action]?.());
   mqSombre.addEventListener('change', changerTheme);
+  chargerComparaison();
   choisirModele();
+  majComparaison();
 }
 
 initialiser();
 
 // Accès pour les tests automatisés de l'interface.
-window.__simulateur = { etat, changerTheme, lancer, lancerSensibilite, lancerCalibration, activerOnglet, choisirPays };
+window.__simulateur = {
+  etat, changerTheme, lancer, ajouterALaComparaison, majComparaison, ouvrirExportFigure, rendreExport, ajouterResolutionPng, appliquerEtatScenario, lancerSensibilite, lancerCalibration, activerOnglet, choisirPays,
+};

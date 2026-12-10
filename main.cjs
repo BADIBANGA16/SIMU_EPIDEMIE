@@ -1,5 +1,7 @@
 // Processus principal Electron : fenêtre, protocole app:// et boîtes de dialogue fichiers.
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, protocol, net, shell } = require('electron');
+const {
+  app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeTheme, protocol, net, shell,
+} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readFileSync } = require('node:fs');
@@ -67,7 +69,9 @@ function menu() {
         { label: 'Enregistrer le scénario…', accelerator: 'CmdOrCtrl+S', click: envoyer('enregistrer') },
         { type: 'separator' },
         { label: 'Exporter les résultats (CSV)…', accelerator: 'CmdOrCtrl+E', click: envoyer('csv') },
-        { label: 'Exporter le graphique affiché (PNG)…', accelerator: 'CmdOrCtrl+Shift+E', click: envoyer('png') },
+        { label: 'Exporter la figure (mémoire, diapositive)…', accelerator: 'CmdOrCtrl+Shift+E', click: envoyer('png') },
+        { type: 'separator' },
+        { label: 'Ajouter le scénario à la comparaison', accelerator: 'CmdOrCtrl+K', click: envoyer('comparer') },
         { type: 'separator' },
         { label: 'Quitter', role: 'quit' },
       ],
@@ -92,6 +96,15 @@ app.whenReady().then(() => {
     if (canceled || !filePath) return null;
     await fs.writeFile(filePath, base64 ? Buffer.from(contenu, 'base64') : contenu, base64 ? undefined : 'utf8');
     return filePath;
+  });
+
+  // Copie d'une figure (PNG en base64) dans le presse-papiers.
+  // Depuis Electron 45, le presse-papiers suit l'API web asynchrone (tableau de ClipboardItem).
+  ipcMain.handle('presse-papiers:image', async (_evt, base64) => {
+    const octets = Buffer.from(String(base64), 'base64');
+    if (octets.length < 8 || octets.readUInt32BE(0) !== 0x89504e47) throw new Error('image PNG invalide');
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([octets], { type: 'image/png' }) })]);
+    return true;
   });
 
   ipcMain.handle('fichier:ouvrir', async (evt, { filtres }) => {
