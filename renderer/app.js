@@ -56,6 +56,7 @@ const etat = {
   legendeExport: new Set(['cEvolution']),
   fabriques: {},      // id du canvas -> fonction qui construit la configuration Chart.js
   themeForce: null,   // 'clair' pendant un export PNG
+  populationPrecedente: null, // pour recalculer les effectifs initiaux par défaut quand N change
 };
 
 // ------------------------------------------------------------------ thème des graphiques
@@ -161,6 +162,7 @@ function choisirModele() {
   $('parametres').replaceChildren(...m.parametres.map(blocParametre));
 
   const N = +$('population').value;
+  etat.populationPrecedente = N;
   $('initiaux').replaceChildren(...m.compartiments.filter((c) => c.cle !== 'S').map((c) => {
     const l = document.createElement('label');
     l.className = 'ligne';
@@ -250,6 +252,20 @@ function majResumes() {
   $('resumeParam').classList.toggle('actif', nbMod > 0);
   const ini = Object.entries(initiaux()).filter(([, v]) => v > 0);
   $('resumeIni').textContent = ini.length ? ini.map(([k, v]) => `${k} = ${fmt(v)}`).join(', ') : 'aucun';
+}
+
+/** Quand N change, les effectifs initiaux restés à leur valeur par défaut (proportionnelle à N) suivent ;
+ *  ceux saisis à la main sont conservés. */
+function majInitiauxSelonN() {
+  const ancien = etat.populationPrecedente; const N = +$('population').value;
+  if (!(N >= 100)) return;
+  if (ancien) {
+    for (const c of modele().compartiments) {
+      const champ = document.querySelector(`#initiaux input[data-comp="${c.cle}"]`);
+      if (champ && c.initial > 0 && +champ.value === Math.round(c.initial * ancien)) champ.value = Math.round(c.initial * N);
+    }
+  }
+  etat.populationPrecedente = N;
 }
 
 // ------------------------------------------------------------------ calcul
@@ -830,6 +846,7 @@ function allerAuPic() {
 function initialiser() {
   remplirModeles();
   $('modele').addEventListener('change', choisirModele);
+  $('population').addEventListener('input', majInitiauxSelonN);
   for (const id of ['population', 'jours', 'mDebut', 'mFin', 'mEff', 'dDebut', 'dFac']) $(id).addEventListener('input', planifier);
   for (const id of ['mesures', 'depistage']) $(id).addEventListener('change', () => { majInterventions(); planifier(); });
   $('reference').addEventListener('change', () => { tracerEvolution(); tracerRt(); });

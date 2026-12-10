@@ -13,9 +13,12 @@ function separateur(entete) {
 
 function decouper(ligne, sep) {
   const out = []; let cur = ''; let guill = false;
-  for (const ch of ligne) {
-    if (ch === '"') guill = !guill;
-    else if (ch === sep && !guill) { out.push(cur); cur = ''; } else cur += ch;
+  for (let i = 0; i < ligne.length; i++) {
+    const ch = ligne[i];
+    if (ch === '"') {
+      // « "" » à l'intérieur d'un champ entre guillemets = un guillemet littéral (RFC 4180)
+      if (guill && ligne[i + 1] === '"') { cur += '"'; i++; } else guill = !guill;
+    } else if (ch === sep && !guill) { out.push(cur); cur = ''; } else cur += ch;
   }
   out.push(cur);
   return out.map((s) => s.trim());

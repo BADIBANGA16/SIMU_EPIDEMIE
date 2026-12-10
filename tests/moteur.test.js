@@ -92,6 +92,23 @@ test('fichier OMS hebdomadaire : filtrage par pays et interpolation', () => {
   assert.equal(s.cas[3], 30);
 });
 
+test('CSV : guillemets doublés dans un champ entre guillemets', () => {
+  const txt = 'Date_reported,Country_code,Country,WHO_region,New_cases,Cumulative_cases,New_deaths,Cumulative_deaths\n'
+    + '2020-03-01,XX,"Pays ""test"", région",AFRO,0,5,0,0\n2020-03-02,XX,"Pays ""test"", région",AFRO,0,9,0,1';
+  assert.deepEqual(paysDisponibles(txt), [['XX', 'Pays "test", région']]);
+  assert.equal(charger(txt, 'XX').cas[1], 9);
+});
+
+test('Rt utilise le même N que la force d\'infection (décédés inclus pour le modèle original)', () => {
+  for (const m of [MODELES.seh1h2rd, MODELES.seh1h2rd_tfc]) {
+    const p = defauts(m);
+    const r = simuler(m, p, 1e5, 200);
+    const k = 150;
+    const N = r.y.reduce((s, c, i) => (m.compartiments[i].cle === 'D' && !m.nInclutDeces ? s : s + c[k]), 0);
+    proche(r.rt[k], m.r0(p) * serie(r, 'S')[k] / N, 1e-9, m.cle);
+  }
+});
+
 test('tous les modèles tournent avec un scénario actif', () => {
   for (const m of Object.values(MODELES)) {
     const r = simuler(m, defauts(m), 10000, 200, {}, { ...scenarioVide(), mesuresActives: true });

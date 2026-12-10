@@ -158,6 +158,7 @@ const SEH1H2RD_TFC = {
   r0: (p) => r0Seh1h2rd({ ...p, kappa: 1, eta: 0 }),
   infectieux: ['H1', 'H2'],
   deces: 'D',
+  nInclutDeces: true, // N du TFC initial = S + E + H1 + H2 + R + D (utilisé aussi pour Rt)
   fluxConfirmes: (y, p) => p.alpha2 * y[1] + p.delta * y[2],
 };
 

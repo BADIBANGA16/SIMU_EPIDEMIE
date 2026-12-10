@@ -68,9 +68,11 @@ export function simuler(modele, parametres, population, jours, initiaux = {}, sc
   const cumulConfirmes = series.map((s) => s[n + 1]);
   const iS = indexDe(modele, 'S');
   const iD = modele.deces ? indexDe(modele, modele.deces) : -1;
+  // Rt = R0(t)·S/N avec le même N que la force d'infection du modèle
+  // (population vivante, sauf pour le modèle original du TFC qui compte aussi les décédés).
   const rt = t.map((tt, k) => {
-    const vivants = series[k].slice(0, n).reduce((a, b, i) => (i === iD ? a : a + b), 0);
-    return modele.r0(parametresA(tt, parametres, scenario)) * series[k][iS] / Math.max(vivants, 1e-12);
+    const N = series[k].slice(0, n).reduce((a, b, i) => (i === iD && !modele.nInclutDeces ? a : a + b), 0);
+    return modele.r0(parametresA(tt, parametres, scenario)) * series[k][iS] / Math.max(N, 1e-12);
   });
   return { modele, t, y, cumulInfections, cumulConfirmes, rt, parametres: { ...parametres }, scenario, population };
 }
