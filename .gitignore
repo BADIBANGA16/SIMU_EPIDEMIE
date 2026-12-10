@@ -1,0 +1,14 @@
+# Dépendances et builds
+node_modules/
+dist/
+
+# Journaux
+npm-debug.log*
+*.log
+
+# Système et éditeurs
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/

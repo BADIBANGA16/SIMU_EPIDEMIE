@@ -1,0 +1,54 @@
+{
+  "name": "simulateur-covid-seh1h2rd",
+  "productName": "Simulateur COVID-19 SEH1H2RD",
+  "version": "1.0.0",
+  "description": "Simulateur de propagation de la COVID-19 (modèles SIR, SEIR, SEH1H2RD) accompagnant le TFC de BADIBANGA KONGOLO Néhémie",
+  "author": "BADIBANGA KONGOLO Néhémie",
+  "license": "MIT",
+  "type": "module",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/moteur.test.js",
+    "dist": "electron-builder --win portable nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^25.1.0"
+  },
+  "build": {
+    "appId": "cd.um.simulateur-covid",
+    "productName": "Simulateur COVID-19 SEH1H2RD",
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "src/**/*",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "language": "1036"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    }
+  }
+}

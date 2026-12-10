@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Simulateur COVID-19 – modèle SEH1H2RD</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/chart.umd.min.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <aside id="panneau">
+    <header class="marque">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8"/></svg>
+      <div>
+        <h1>Simulateur COVID-19</h1>
+        <p>Modèles compartimentaux · TFC</p>
+      </div>
+    </header>
+
+    <details class="groupe" open>
+      <summary><span>Modèle</span></summary>
+      <select id="modele" aria-label="Modèle"></select>
+      <p id="description" class="aide"></p>
+    </details>
+
+    <details class="groupe" open>
+      <summary><span>Population et durée</span><span class="resume" id="resumePop"></span></summary>
+      <label class="ligne">Population totale N <input id="population" type="number" min="100" step="10000" value="1000000"></label>
+      <label class="ligne">Durée simulée (jours) <input id="jours" type="number" min="10" max="2000" step="30" value="365"></label>
+    </details>
+
+    <details class="groupe" open>
+      <summary><span>Scénarios d'intervention</span><span class="resume" id="resumeSc"></span></summary>
+      <div class="intervention" id="blocMesures">
+        <label class="interrupteur"><input id="mesures" type="checkbox" role="switch"><span class="piste"></span>
+          <span><b>Mesures barrières</b><small>Confinement, masques : β réduit</small></span></label>
+        <fieldset id="fsMesures" disabled>
+          <label class="ligne">Du jour <input id="mDebut" type="number" min="0" value="30"></label>
+          <label class="ligne">Au jour <input id="mFin" type="number" min="0" value="150"></label>
+          <label class="ligne">β réduit de (%) <input id="mEff" type="number" min="0" max="100" value="40"></label>
+        </fieldset>
+      </div>
+      <div class="intervention" id="blocDepistage">
+        <label class="interrupteur"><input id="depistage" type="checkbox" role="switch"><span class="piste"></span>
+          <span><b>Dépistage gratuit / renforcé</b><small id="aideDepistage">Accès au dépistage : δ multiplié</small></span></label>
+        <fieldset id="fsDepistage" disabled>
+          <label class="ligne">À partir du jour <input id="dDebut" type="number" min="0" value="30"></label>
+          <label class="ligne">Multiplier δ par <input id="dFac" type="number" min="1" max="20" step="0.5" value="3"></label>
+        </fieldset>
+      </div>
+      <label class="case"><input id="reference" type="checkbox" checked> Afficher la courbe sans intervention</label>
+    </details>
+
+    <details class="groupe" open>
+      <summary><span>Paramètres <small>(par jour)</small></span><span class="resume" id="resumeParam"></span></summary>
+      <div id="parametres"></div>
+      <button id="defauts" type="button" class="secondaire large">Rétablir les valeurs par défaut</button>
+    </details>
+
+    <details class="groupe">
+      <summary><span>Effectifs initiaux</span><span class="resume" id="resumeIni"></span></summary>
+      <p class="aide">S est calculé automatiquement : S = N − les autres compartiments.</p>
+      <div id="initiaux"></div>
+    </details>
+  </aside>
+
+  <main>
+    <div id="cartes"></div>
+
+    <nav id="onglets" role="tablist">
+      <button data-onglet="evolution" class="actif" title="Ctrl+1">Évolution</button>
+      <button data-onglet="repartition" title="Ctrl+2">Répartition</button>
+      <button data-onglet="rt" title="Ctrl+3">Rt effectif</button>
+      <button data-onglet="sensibilite" title="Ctrl+4">Sensibilité</button>
+      <button data-onglet="donnees" title="Ctrl+5 – données OMS et calibration de β">Calibration (OMS)</button>
+      <button data-onglet="equations" title="Ctrl+6">Équations</button>
+      <span class="espace"></span>
+      <div class="outils">
+        <button id="btnOpen" class="outil" title="Ouvrir un scénario (Ctrl+O)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="txt">Ouvrir</span></button>
+        <button id="btnSave" class="outil" title="Enregistrer le scénario (Ctrl+S)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg><span class="txt">Enregistrer</span></button>
+        <span class="sep"></span>
+        <button id="btnCsv" class="outil" title="Exporter les résultats en CSV (Ctrl+E)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/></svg><span class="txt">CSV</span></button>
+        <button id="btnPng" class="outil" title="Exporter le graphique affiché en PNG (Ctrl+Maj+E)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg><span class="txt">PNG</span></button>
+      </div>
+    </nav>
+
+    <section id="evolution" class="page actif">
+      <div class="barre">
+        <div id="cases" class="puces" aria-label="Courbes affichées"></div>
+        <span class="espace"></span>
+        <div class="bascule" role="group" aria-label="Unité">
+          <button type="button" data-unite="pct" class="actif">% de N</button>
+          <button type="button" data-unite="nb">Individus</button>
+        </div>
+        <label class="case"><input id="log" type="checkbox"> Échelle log</label>
+        <input id="pct" type="checkbox" checked hidden>
+      </div>
+      <div class="zone"><canvas id="cEvolution"></canvas></div>
+    </section>
+
+    <section id="repartition" class="page">
+      <div class="barre curseurJour">
+        <label for="jour">Jour</label>
+        <input id="jour" type="range" min="0" max="365" value="0">
+        <output id="lblJour">0</output>
+        <button id="allerPic" type="button" class="secondaire">Aller au pic</button>
+      </div>
+      <div class="zone"><canvas id="cRepartition"></canvas></div>
+    </section>
+
+    <section id="rt" class="page">
+      <p class="aide">Rt = R0(t) × S(t)/N(t). L'épidémie recule quand Rt passe sous 1.</p>
+      <div class="zone"><canvas id="cRt"></canvas></div>
+    </section>
+
+    <section id="sensibilite" class="page">
+      <div class="barre">
+        <label>Indicateur <select id="indicateur"></select></label>
+        <label>Variation de chaque paramètre ± <input id="variation" type="number" min="1" max="90" value="20" class="court"> %</label>
+        <button id="lancerSens" type="button" class="primaire">Lancer l'analyse</button>
+      </div>
+      <div class="zone">
+        <div class="vide" id="videSens">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/></svg>
+          <b>Aucune analyse pour l'instant</b>
+          <span>Choisissez un indicateur puis cliquez sur « Lancer l'analyse » : chaque paramètre est modifié de ± x % pour mesurer son influence.</span>
+        </div>
+        <canvas id="cSens"></canvas>
+      </div>
+    </section>
+
+    <section id="donnees" class="page">
+      <ol class="etapes">
+        <li id="etape1"><span class="num">1</span><div><b>Charger les données</b>
+          <button id="chargerCsv" type="button" class="primaire">Charger un CSV…</button></div></li>
+        <li id="etape2"><span class="num">2</span><div><b>Choisir la période</b>
+          <span class="champs"><select id="pays" aria-label="Pays" disabled></select>
+          du <input id="dateDebut" type="date" value="2020-03-10">
+          sur <input id="fenetre" type="number" min="10" max="1500" value="120" class="court"> jours</span></div></li>
+        <li id="etape3"><span class="num">3</span><div><b>Calibrer puis appliquer</b>
+          <span class="champs"><button id="calibrer" type="button" class="primaire" disabled>Calibrer β</button>
+          <button id="appliquer" type="button" class="secondaire" disabled>Appliquer au modèle</button></span></div></li>
+      </ol>
+      <input id="fichierCsv" type="file" accept=".csv,text/csv" hidden>
+      <input id="fichierJson" type="file" accept=".json,application/json" hidden>
+      <p id="resCal" class="resultat">Fichier OMS « WHO-COVID-19-global-data.csv » (tableau de bord COVID-19 de l'OMS) ou CSV « date, cas cumulés ».
+        La calibration ajuste β et le nombre initial d'infectieux pour que les cas confirmés simulés (entrées dans H2) suivent les cas observés.</p>
+      <div class="zone">
+        <div class="vide" id="videCal">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M7 15l4-4 3 3 5-6"/></svg>
+          <b>Aucune donnée chargée</b>
+          <span>Chargez un fichier CSV pour afficher les cas observés.</span>
+        </div>
+        <canvas id="cCal"></canvas>
+      </div>
+    </section>
+
+    <section id="equations" class="page"><div id="txtEquations"></div></section>
+
+    <footer id="statut"><span class="point"></span><span id="txtStatut">Prêt</span><span class="espace"></span><span id="duree"></span></footer>
+  </main>
+
+  <dialog id="apropos">
+    <h2>Simulateur COVID-19 – SEH1H2RD</h2>
+    <p>Version 1.0. Application de simulation accompagnant le travail de fin de cycle « Développement et implémentation
+      d'un modèle mathématique pour la simulation de la propagation de la COVID-19 » (Université de Mbujimayi).</p>
+    <p>Résolution numérique : Runge-Kutta d'ordre 4 (pas de 0,05 jour). Interface : Electron. Graphiques : Chart.js (licence MIT).</p>
+    <p class="aide">Raccourcis : Ctrl+1 à Ctrl+6 changent d'onglet ; Ctrl+O ouvrir, Ctrl+S enregistrer, Ctrl+E export CSV,
+      Ctrl+Maj+E export PNG. Double-clic sur un curseur : valeur par défaut.</p>
+    <form method="dialog"><button class="primaire">Fermer</button></form>
+  </dialog>
+</body>
+</html>
