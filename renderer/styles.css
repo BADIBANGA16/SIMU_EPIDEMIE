@@ -34,8 +34,6 @@
   --accent-voile: #f8fdec;
   --piste: #dce1d3;
   --pouce-actif: #ffffff;
-  --logo-trait: #4d7c0f;
-  --logo-fond: #c8f031;
 
   --ok: #4d7c0f;
   --ok-doux: #eef9d2;
@@ -83,8 +81,6 @@
     --accent-voile: rgba(200, 240, 49, 0.05);
     --piste: #353c2d;
     --pouce-actif: #1a2e05;
-    --logo-trait: #c8f031;
-    --logo-fond: rgba(200, 240, 49, 0.15);
 
     --ok: #c8f031;
     --ok-doux: rgba(200, 240, 49, 0.12);
@@ -195,8 +191,7 @@ button.large { width: 100%; }
 }
 .marque h1 { font-size: 14px; margin: 0; letter-spacing: 0.01em; }
 .marque p { margin: 1px 0 0; color: var(--doux); font-size: 11.5px; }
-.logo { width: 28px; height: 28px; flex: none; fill: none; stroke: var(--logo-trait); stroke-width: 1.8; stroke-linecap: round; }
-.logo circle { fill: var(--logo-fond); }
+.logo { width: 32px; height: 32px; flex: none; display: block; }
 
 .groupe {
   background: var(--surface);

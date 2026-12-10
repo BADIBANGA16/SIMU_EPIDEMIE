@@ -33,7 +33,8 @@
       "target": [
         "nsis",
         "portable"
-      ]
+      ],
+      "icon": "renderer/icone.ico"
     },
     "nsis": {
       "oneClick": false,
@@ -43,12 +44,14 @@
     "linux": {
       "target": [
         "AppImage"
-      ]
+      ],
+      "icon": "renderer/icone.png"
     },
     "mac": {
       "target": [
         "dmg"
-      ]
+      ],
+      "icon": "renderer/icone.png"
     }
   }
 }

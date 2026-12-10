@@ -30,6 +30,7 @@ function creerFenetre() {
     minHeight: 700,
     title: 'Simulateur COVID-19 – modèle SEH1H2RD',
     backgroundColor: fondFenetre(),
+    icon: path.join(RACINE, 'renderer', 'icone.png'),
     webPreferences: {
       preload: path.join(RACINE, 'preload.cjs'),
       contextIsolation: true,
